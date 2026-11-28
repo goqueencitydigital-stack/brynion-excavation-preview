@@ -310,6 +310,51 @@
       if (bad) ids.push(errId);
       if (ids.length) input.setAttribute('aria-describedby', ids.join(' ')); else input.removeAttribute('aria-describedby');
     }
+    /* Optional project photos: resized in the browser (max 1600px JPEG) and sent with the request. */
+    var photos = [], phBox = form.querySelector('[data-photos]'), MAXP = 5;
+    if (phBox) {
+      var phIn = phBox.querySelector('.ph-input'), phList = phBox.querySelector('.ph-list'), phErr = d.getElementById('e-photos'), phLbl = phBox.querySelector('.ph-add b');
+      var phMsg = function (t) { phErr.textContent = t || ''; phErr.hidden = !t; };
+      var render = function () {
+        phList.innerHTML = '';
+        photos.forEach(function (p, i) {
+          var li = d.createElement('li'), im = d.createElement('img'), b = d.createElement('button');
+          im.src = p.url; im.alt = 'Project photo ' + (i + 1); b.type = 'button'; b.className = 'ph-x'; b.setAttribute('aria-label', 'Remove project photo ' + (i + 1)); b.textContent = '×';
+          b.addEventListener('click', function () { photos.splice(i, 1); phMsg(''); render(); });
+          li.appendChild(im); li.appendChild(b); phList.appendChild(li);
+        });
+        phLbl.textContent = photos.length ? (photos.length >= MAXP ? '5 photos added' : 'Add more photos (' + photos.length + ' of 5)') : 'Add project photos';
+        phBox.classList.toggle('is-full', photos.length >= MAXP);
+      };
+      var shrink = function (file) {
+        return new Promise(function (res, rej) {
+          var url = URL.createObjectURL(file), img = new Image();
+          img.onload = function () {
+            var m = 1600, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, m / Math.max(w, h));
+            var c = d.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+            var du = c.toDataURL('image/jpeg', 0.8); res({ url: du, data: du.split(',')[1] });
+          };
+          img.onerror = function () { URL.revokeObjectURL(url); rej(); };
+          img.src = url;
+        });
+      };
+      phIn.addEventListener('change', function () {
+        var files = Array.prototype.slice.call(phIn.files || []).filter(function (f) { return /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name); });
+        var room = MAXP - photos.length, skipped = files.length > room;
+        files = files.slice(0, Math.max(room, 0)); phIn.value = '';
+        if (!files.length) { if (skipped) phMsg('You can add up to 5 photos.'); return; }
+        phMsg(''); phLbl.textContent = 'Adding photos…';
+        var bad = 0;
+        files.reduce(function (pr, f) { return pr.then(function () { return shrink(f).then(function (r) { photos.push(r); }, function () { bad++; }); }); }, Promise.resolve())
+          .then(function () {
+            render();
+            if (bad) phMsg(bad === 1 ? 'One photo could not be read. Try a JPG or PNG, or text it to us.' : bad + ' photos could not be read. Try JPG or PNG, or text them to us.');
+            else if (skipped) phMsg('You can add up to 5 photos. The first ' + MAXP + ' were kept.');
+            track('form_photos_added', { form_id: 'estimate', photo_count: photos.length });
+          });
+      });
+    }
     function v(id) { return (d.getElementById(id).value || '').trim(); }
     function validate() {
       var checks = [
@@ -348,12 +393,13 @@
       var fsEl = form.querySelector('[name="form_start"]'), st0 = fsEl && Number(fsEl.value);
       var payload = { form: 'estimate', page: location.href.split('#')[0], title: d.title, website: hp ? hp.value : '', t: st0 ? Date.now() - st0 : 0 };
       Object.keys(data).forEach(function (k) { payload[k] = data[k]; });
+      if (photos.length) payload.photos = photos.map(function (p, i) { return { name: 'project-photo-' + (i + 1) + '.jpg', type: 'image/jpeg', data: p.data }; });
       var btn = form.querySelector('[type="submit"]'), lbl = btn ? btn.textContent : '', fin = false, fb = form.querySelector('.f-fallback');
       if (fb) fb.hidden = true;
       if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Sending…'; }
-      status.hidden = false; status.classList.add('is-sending'); status.textContent = 'Sending your request…';
+      status.hidden = false; status.classList.add('is-sending'); status.textContent = photos.length ? 'Sending your request and photos…' : 'Sending your request…';
       var ac = window.AbortController ? new AbortController() : null;
-      var tm = setTimeout(function () { if (ac) ac.abort(); finish(false); }, 15000);
+      var tm = setTimeout(function () { if (ac) ac.abort(); finish(false); }, photos.length ? 45000 : 15000);
       function finish(ok) {
         if (fin) return; fin = true; clearTimeout(tm);
         if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = lbl; }
